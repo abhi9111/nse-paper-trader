@@ -2,8 +2,8 @@ name: Keep Render Bot Alive
 
 on:
   schedule:
-    # Ping every 10 minutes so Render free tier never sleeps
-    - cron: "*/10 * * * *"
+    # Ping every 10 minutes during NSE market hours (09:00-16:29 IST, Mon-Fri = 03:30-10:59 UTC)
+    - cron: "*/10 3-10 * * 1-5"
   workflow_dispatch:
 
 jobs:
