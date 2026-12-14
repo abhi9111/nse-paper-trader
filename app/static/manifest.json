@@ -1,0 +1,17 @@
+{
+  "name": "NSE ₹10k Live Paper Trader",
+  "short_name": "NSE 10k Bot",
+  "description": "Live NSE ₹10,000 paper trading watch app with real-time quotes and portfolio tracking.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#0b0f17",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

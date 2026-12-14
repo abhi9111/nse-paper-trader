@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <title>NSE ₹10,000 Live Paper Trader</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #182032;
+      --border: #253047;
+      --text: #e6edf7;
+      --muted: #8ea0bd;
+      --green: #22c55e;
+      --green-dim: rgba(34, 197, 94, 0.14);
+      --red: #ef4444;
+      --red-dim: rgba(239, 68, 68, 0.14);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.14);
+      --blue: #3b82f6;
+      --blue-dim: rgba(59, 130, 246, 0.14);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand img {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.8rem;
+      margin-top: 2px;
+    }
+    .header-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .badge.open { color: var(--green); background: var(--green-dim); border-color: rgba(34,197,94,0.35); }
+    .badge.closed { color: var(--amber); background: var(--amber-dim); border-color: rgba(245,158,11,0.35); }
+    .badge.ended { color: var(--blue); background: var(--blue-dim); border-color: rgba(59,130,246,0.35); }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+    }
+    .badge.open .dot {
+      animation: pulse 1.6s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(1.3); }
+    }
+    button {
+      background: var(--blue);
+      color: #fff;
+      border: none;
+      padding: 8px 13px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.82rem;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button.secondary {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .alert {
+      background: var(--amber-dim);
+      border: 1px solid rgba(245,158,11,0.4);
+      color: #fde68a;
+      padding: 10px 14px;
+      border-radius: 10px;
+      margin-bottom: 14px;
+      font-size: 0.85rem;
+      display: none;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 15px;
+    }
+    .kpi-label {
+      color: var(--muted);
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .kpi-value {
+      font-size: 1.4rem;
+      font-weight: 700;
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .tabs {
+      display: none;
+      gap: 6px;
+      margin-bottom: 12px;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+    }
+    .tab-btn.active {
+      background: var(--blue-dim);
+      border-color: var(--blue);
+      color: var(--text);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 960px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .tabs { display: flex; }
+      .panel-section.hidden-mobile { display: none; }
+    }
+    .section-title {
+      font-size: 0.94rem;
+      font-weight: 600;
+      margin: 0 0 10px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .chart-box {
+      width: 100%;
+      height: 210px;
+      background: var(--panel-2);
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.73rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    td.wrap {
+      white-space: normal;
+      min-width: 180px;
+      color: var(--muted);
+      font-size: 0.77rem;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.73rem;
+      font-weight: 700;
+    }
+    .pill.BUY { background: var(--green-dim); color: var(--green); }
+    .pill.SELL { background: var(--red-dim); color: var(--red); }
+    .pill.HOLD { background: var(--amber-dim); color: var(--amber); }
+    .pill.AVOID { background: rgba(142,160,189,0.14); color: var(--muted); }
+    .score-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .bar-track {
+      width: 50px;
+      height: 6px;
+      background: #232d42;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; background: var(--blue); }
+    .empty {
+      color: var(--muted);
+      font-size: 0.85rem;
+      padding: 16px 4px;
+      text-align: center;
+    }
+    footer {
+      margin-top: 18px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.78rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <img src="/icon.svg" alt="App Icon" />
+        <div>
+          <h1>NSE ₹10,000 Live Paper Trader</h1>
+          <div id="feedSubtitle" class="subtitle">Real-time NSE 1m/15m Feed · Ends Sunday 2:00 PM IST</div>
+        </div>
+      </div>
+      <div class="header-right">
+        <span id="marketBadge" class="badge closed"><span class="dot"></span><span id="marketBadgeText">Connecting...</span></span>
+        <span id="quoteBadge" class="badge">Quote: --</span>
+        <span id="countdownBadge" class="badge">⏳ --</span>
+        <button id="installBtn" class="secondary" style="display:none;" onclick="installApp()">Install Watch App</button>
+        <button id="scanBtn" onclick="triggerScan()">Live Scan</button>
+      </div>
+    </header>
+
+    <div id="haltAlert" class="alert"></div>
+
+    <section class="kpis">
+      <div class="card">
+        <div class="kpi-label">Total Equity</div>
+        <div id="kpiEquity" class="kpi-value">₹10,000.00</div>
+        <div id="kpiInitial" class="kpi-sub">Initial: ₹10,000.00</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Net P&amp;L</div>
+        <div id="kpiPnl" class="kpi-value">₹0.00</div>
+        <div id="kpiPnlPct" class="kpi-sub">0.00% return</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Available Cash</div>
+        <div id="kpiCash" class="kpi-value">₹10,000.00</div>
+        <div id="kpiInvested" class="kpi-sub">Invested: ₹0.00</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Closed Trades</div>
+        <div id="kpiTrades" class="kpi-value">0</div>
+        <div id="kpiWinRate" class="kpi-sub">Win rate: 0.0%</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Charges &amp; Taxes</div>
+        <div id="kpiCharges" class="kpi-value">₹0.00</div>
+        <div id="kpiLastScan" class="kpi-sub">Last scan: --</div>
+      </div>
+    </section>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="setTab('all', this)">All</button>
+      <button class="tab-btn" onclick="setTab('positions', this)">Positions</button>
+      <button class="tab-btn" onclick="setTab('trades', this)">Trades</button>
+      <button class="tab-btn" onclick="setTab('scanner', this)">Live Scanner</button>
+    </div>
+
+    <section class="grid-2 panel-section" data-section="positions">
+      <div class="card">
+        <div class="section-title">
+          <span>Equity Curve (₹)</span>
+          <span id="curveRange" style="font-size:0.78rem;color:var(--muted);">Baseline: ₹10,000</span>
+        </div>
+        <div id="equityChart" class="chart-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">
+          <span>Open Positions</span>
+          <span id="posCount" style="font-size:0.78rem;color:var(--muted);">0 / 3 slots</span>
+        </div>
+        <div class="table-wrap" id="positionsWrap"></div>
+      </div>
+    </section>
+
+    <section class="card panel-section" data-section="trades" style="margin-bottom: 14px;">
+      <div class="section-title">
+        <span>Trade Log</span>
+        <span style="font-size:0.78rem;color:var(--muted);">Paper executions with simulated STT &amp; exchange fees</span>
+      </div>
+      <div class="table-wrap" id="tradesWrap"></div>
+    </section>
+
+    <section class="card panel-section" data-section="scanner">
+      <div class="section-title">
+        <span>Live NSE Watchlist Scanner</span>
+        <span style="font-size:0.78rem;color:var(--muted);">1m Live Price + 15m/Daily EMA20, RSI(14), MACD, Volume &amp; ATR</span>
+      </div>
+      <div class="table-wrap" id="watchlistWrap"></div>
+    </section>
+
+    <footer>
+      <span>Risk Rules: Max 3 positions · 2% risk/trade · 1:2.2 R:R + trailing stop · -4% daily / -15% max drawdown halt</span>
+      <span>Live Watch App · Auto-refreshes every 10s (Server scans every 60s)</span>
+    </footer>
+  </div>
+
+  <script>
+    let deferredInstallPrompt = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      document.getElementById("installBtn").style.display = "inline-block";
+    });
+
+    async function installApp() {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      document.getElementById("installBtn").style.display = "none";
+    }
+
+    function setTab(tab, btn) {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".panel-section").forEach((sec) => {
+        if (tab === "all" || sec.dataset.section === tab) {
+          sec.classList.remove("hidden-mobile");
+        } else {
+          sec.classList.add("hidden-mobile");
+        }
+      });
+    }
+
+    const fmtINR = (n) => {
+      const val = Number(n || 0);
+      const sign = val < 0 ? "-" : "";
+      return sign + "₹" + Math.abs(val).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+
+    const fmtIST = (iso) => {
+      if (!iso) return "--";
+      const d = new Date(iso);
+      return d.toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true
+      });
+    };
+
+    const fmtCountdown = (secs) => {
+      if (secs <= 0) return "Ended";
+      const d = Math.floor(secs / 86400);
+      const h = Math.floor((secs % 86400) / 3600);
+      const m = Math.floor((secs % 3600) / 60);
+      return `${d}d ${h}h ${m}m left`;
+    };
+
+    function renderChart(points, baseline) {
+      const box = document.getElementById("equityChart");
+      if (!points || points.length === 0) {
+        box.innerHTML = `<div class="empty">No equity snapshots yet.</div>`;
+        return;
+      }
+      const vals = points.map((p) => p.equity);
+      const minV = Math.min(...vals, baseline) * 0.998;
+      const maxV = Math.max(...vals, baseline) * 1.002;
+      const span = Math.max(maxV - minV, 10);
+      const W = 640, H = 210, pad = 18;
+
+      const coords = points.map((p, idx) => {
+        const x = points.length === 1 ? W / 2 : pad + (idx / (points.length - 1)) * (W - pad * 2);
+        const y = H - pad - ((p.equity - minV) / span) * (H - pad * 2);
+        return [x, y];
+      });
+      const baseY = H - pad - ((baseline - minV) / span) * (H - pad * 2);
+      const polyline = coords.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(" ");
+      const latest = vals[vals.length - 1];
+      const stroke = latest >= baseline ? "#22c55e" : "#ef4444";
+
+      box.innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none">
+          <line x1="${pad}" y1="${baseY.toFixed(1)}" x2="${W - pad}" y2="${baseY.toFixed(1)}"
+                stroke="#334155" stroke-dasharray="4 4" stroke-width="1.2" />
+          <polyline fill="none" stroke="${stroke}" stroke-width="2.4" points="${polyline}" />
+          ${coords.length === 1 ? `<circle cx="${coords[0][0]}" cy="${coords[0][1]}" r="4.5" fill="${stroke}" />` : ""}
+        </svg>
+      `;
+      document.getElementById("curveRange").textContent =
+        `Min: ${fmtINR(Math.min(...vals))} · Max: ${fmtINR(Math.max(...vals))}`;
+    }
+
+    function renderPositions(positions, maxPositions) {
+      document.getElementById("posCount").textContent = `${positions.length} / ${maxPositions} slots`;
+      const wrap = document.getElementById("positionsWrap");
+      if (!positions.length) {
+        wrap.innerHTML = `<div class="empty">No open positions right now. Waiting for high-score NSE setups (Score >= 70).</div>`;
+        return;
+      }
+      wrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th><th>Qty</th><th>Entry</th><th>LTP</th><th>SL</th><th>Target</th><th>Unrealized</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${positions.map((p) => {
+              const cls = p.unrealized_pnl >= 0 ? "pos" : "neg";
+              return `
+                <tr>
+                  <td><strong>${p.symbol.replace(".NS", "")}</strong></td>
+                  <td>${p.qty}</td>
+                  <td>${fmtINR(p.entry_price)}</td>
+                  <td>${fmtINR(p.current_price)}</td>
+                  <td>${fmtINR(p.stop_loss)}</td>
+                  <td>${fmtINR(p.take_profit)}</td>
+                  <td class="${cls}">${fmtINR(p.unrealized_pnl)} (${p.unrealized_pct >= 0 ? "+" : ""}${p.unrealized_pct}%)</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderTrades(trades) {
+      const wrap = document.getElementById("tradesWrap");
+      if (!trades.length) {
+        wrap.innerHTML = `<div class="empty">No trades executed yet.</div>`;
+        return;
+      }
+      wrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Time (IST)</th><th>Side</th><th>Symbol</th><th>Qty</th><th>Price</th><th>Charges</th><th>Realized P&amp;L</th><th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${trades.map((t) => {
+              const pnlCell = t.realized_pnl === null
+                ? "--"
+                : `<span class="${t.realized_pnl >= 0 ? "pos" : "neg"}">${fmtINR(t.realized_pnl)}</span>`;
+              return `
+                <tr>
+                  <td>${fmtIST(t.executed_at)}</td>
+                  <td><span class="pill ${t.side}">${t.side}</span></td>
+                  <td><strong>${t.symbol.replace(".NS", "")}</strong></td>
+                  <td>${t.qty}</td>
+                  <td>${fmtINR(t.price)}</td>
+                  <td>${fmtINR(t.charges)}</td>
+                  <td>${pnlCell}</td>
+                  <td class="wrap">${t.reason}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderWatchlist(watchlist) {
+      const wrap = document.getElementById("watchlistWrap");
+      if (!watchlist.length) {
+        wrap.innerHTML = `<div class="empty">Loading live NSE quotes...</div>`;
+        return;
+      }
+      wrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th><th>Price</th><th>Day %</th><th>Score</th><th>Signal</th><th>RSI(14)</th><th>Vol Ratio</th><th>SL / Target</th><th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${watchlist.map((w) => {
+              const chgCls = w.change_pct >= 0 ? "pos" : "neg";
+              const barColor = w.score >= 70 ? "#22c55e" : (w.score >= 45 ? "#f59e0b" : "#64748b");
+              return `
+                <tr>
+                  <td><strong>${w.symbol.replace(".NS", "")}</strong></td>
+                  <td>${fmtINR(w.price)}</td>
+                  <td class="${chgCls}">${w.change_pct >= 0 ? "+" : ""}${w.change_pct}%</td>
+                  <td>
+                    <div class="score-bar">
+                      <div class="bar-track"><div class="bar-fill" style="width:${w.score}%;background:${barColor}"></div></div>
+                      <span>${w.score}</span>
+                    </div>
+                  </td>
+                  <td><span class="pill ${w.action}">${w.action}</span></td>
+                  <td>${w.rsi_14}</td>
+                  <td>${w.volume_ratio}x</td>
+                  <td>${fmtINR(w.suggested_stop)} / ${fmtINR(w.suggested_target)}</td>
+                  <td class="wrap">${(w.reasons || []).join(", ") || "Weak setup"}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    async function loadState() {
+      try {
+        const res = await fetch("/api/state");
+        const data = await res.json();
+        const { meta, portfolio, positions, trades, equity_curve, watchlist } = data;
+
+        const badge = document.getElementById("marketBadge");
+        const badgeText = document.getElementById("marketBadgeText");
+        if (meta.simulation_ended) {
+          badge.className = "badge ended";
+          badgeText.textContent = "Simulation Ended";
+        } else if (meta.market_open) {
+          badge.className = "badge open";
+          badgeText.textContent = "LIVE · NSE Open";
+        } else {
+          badge.className = "badge closed";
+          badgeText.textContent = "NSE Closed";
+        }
+
+        if (meta.data_feed) {
+          document.getElementById("feedSubtitle").textContent = `${meta.data_feed} · Ends Sun 2:00 PM IST`;
+        }
+        document.getElementById("quoteBadge").textContent = "Quote: " + fmtIST(meta.latest_quote_at);
+        document.getElementById("countdownBadge").textContent = "⏳ " + fmtCountdown(meta.seconds_remaining);
+
+        const alertBox = document.getElementById("haltAlert");
+        if (portfolio.halted_reason) {
+          alertBox.style.display = "block";
+          alertBox.textContent = "Status Notice: " + portfolio.halted_reason;
+        } else {
+          alertBox.style.display = "none";
+        }
+
+        document.getElementById("kpiEquity").textContent = fmtINR(portfolio.total_equity);
+        document.getElementById("kpiInitial").textContent = `Initial: ${fmtINR(portfolio.initial_capital)}`;
+
+        const pnlEl = document.getElementById("kpiPnl");
+        pnlEl.textContent = (portfolio.net_pnl >= 0 ? "+" : "") + fmtINR(portfolio.net_pnl);
+        pnlEl.className = "kpi-value " + (portfolio.net_pnl >= 0 ? "pos" : "neg");
+        document.getElementById("kpiPnlPct").textContent =
+          `${portfolio.net_return_pct >= 0 ? "+" : ""}${portfolio.net_return_pct}% return`;
+
+        document.getElementById("kpiCash").textContent = fmtINR(portfolio.cash);
+        document.getElementById("kpiInvested").textContent = `Invested: ${fmtINR(portfolio.invested_value)}`;
+        document.getElementById("kpiTrades").textContent = `${portfolio.total_trades}`;
+        document.getElementById("kpiWinRate").textContent =
+          `Win rate: ${portfolio.win_rate_pct}% (${portfolio.winning_trades}W)`;
+        document.getElementById("kpiCharges").textContent = fmtINR(portfolio.total_charges);
+        document.getElementById("kpiLastScan").textContent = `Last scan: ${fmtIST(portfolio.last_scan_at)}`;
+
+        renderChart(equity_curve, portfolio.initial_capital);
+        renderPositions(positions, portfolio.max_positions);
+        renderTrades(trades);
+        renderWatchlist(watchlist);
+      } catch (err) {
+        console.error("Failed to fetch state:", err);
+      }
+    }
+
+    async function triggerScan() {
+      const btn = document.getElementById("scanBtn");
+      btn.disabled = true;
+      btn.textContent = "Scanning...";
+      try {
+        await fetch("/api/scan", { method: "POST" });
+        await loadState();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Live Scan";
+      }
+    }
+
+    loadState();
+    setInterval(loadState, 10000);
+  </script>
+</body>
+</html>
