@@ -12,7 +12,7 @@ from app.config import IST, Settings
 from app.database import Database
 from app.engine import TradingEngine
 from app.main import create_app
-from app.market_clock import is_nse_market_open, is_simulation_ended
+from app.market_clock import is_entry_window_open, is_nse_market_open, is_simulation_ended
 from app.market_data import SymbolMarketData
 from app.strategy import compute_position_size, compute_trailing_stop, evaluate_symbol
 
@@ -48,13 +48,19 @@ def _make_trending_df(bars: int = 80, start_price: float = 480.0, step: float = 
 def test_market_clock_ist_and_deadline():
     sim_end = datetime(2026, 12, 20, 14, 0, tzinfo=IST)
 
+    mon_early = datetime(2026, 12, 14, 9, 20, tzinfo=IST)
     mon_open = datetime(2026, 12, 14, 13, 45, tzinfo=IST)
+    mon_late = datetime(2026, 12, 14, 15, 20, tzinfo=IST)
     mon_after = datetime(2026, 12, 14, 15, 35, tzinfo=IST)
     sat_noon = datetime(2026, 12, 19, 12, 0, tzinfo=IST)
     sun_before = datetime(2026, 12, 20, 13, 59, tzinfo=IST)
     sun_exact = datetime(2026, 12, 20, 14, 0, tzinfo=IST)
 
+    assert is_nse_market_open(mon_early) is True
+    assert is_entry_window_open(mon_early) is False
     assert is_nse_market_open(mon_open) is True
+    assert is_entry_window_open(mon_open) is True
+    assert is_entry_window_open(mon_late) is False
     assert is_nse_market_open(mon_after) is False
     assert is_nse_market_open(sat_noon) is False
     assert is_simulation_ended(sim_end, sun_before) is False
@@ -74,9 +80,10 @@ def test_strategy_signal_and_sizing():
     daily = _make_trending_df(bars=40, start_price=430.0, step=0.6, last_vol_mult=1.2)
     price = float(intra["Close"].iloc[-1])
 
-    sig = evaluate_symbol("ITC.NS", price, 1.4, intra, daily)
-    assert sig.score >= 70
+    sig = evaluate_symbol("ITC.NS", price, 1.4, intra, daily, index_change_pct=0.2)
+    assert sig.score >= 75
     assert sig.action == "BUY"
+    assert sig.vwap > 0
     assert sig.suggested_stop < sig.price < sig.suggested_target
 
     qty = compute_position_size(
@@ -199,3 +206,68 @@ def test_fastapi_endpoints(tmp_path: Path):
     body = scan_resp.json()
     assert body["state"]["portfolio"]["initial_capital"] == 10000.0
     assert len(body["state"]["watchlist"]) == 1
+
+
+def _make_bearish_df(bars: int = 70, start_price: float = 24500.0) -> pd.DataFrame:
+    closes = [start_price - i * 8.0 for i in range(bars)]
+    opens = [c + 3.0 for c in closes]
+    highs = [o + 4.0 for o in opens]
+    lows = [c - 4.0 for c in closes]
+    vols = [0.0] * bars
+    return pd.DataFrame({"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": vols})
+
+
+def test_nifty_bearish_regime_and_sector_cap_and_partial_tp(tmp_path: Path):
+    db_file = tmp_path / "advanced.db"
+    settings = Settings(
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        watchlist=("SBIN.NS", "AXISBANK.NS"),
+        max_per_sector=1,
+    )
+    db = Database(settings)
+    now = datetime(2026, 12, 14, 14, 0, tzinfo=IST)
+
+    intra = _make_trending_df(bars=70, start_price=480.0, step=0.08, last_vol_mult=1.8)
+    daily = _make_trending_df(bars=40, start_price=430.0, step=0.6, last_vol_mult=1.2)
+    price = round(float(intra["Close"].iloc[-1]), 2)
+
+    bear_nifty = _make_bearish_df()
+    payload = {
+        "^NSEI": SymbolMarketData("^NSEI", float(bear_nifty["Close"].iloc[-1]), 24600.0, -1.2, bear_nifty, bear_nifty, now),
+        "SBIN.NS": SymbolMarketData("SBIN.NS", price, price - 5.0, 1.0, intra, daily, now),
+        "AXISBANK.NS": SymbolMarketData("AXISBANK.NS", price, price - 5.0, 1.0, intra, daily, now),
+    }
+
+    engine = TradingEngine(db=db, settings=settings, fetcher=lambda _: payload, clock=lambda: now)
+    res_bear = engine.run_tick()
+    assert res_bear["nifty_regime"] == "BEARISH"
+    assert res_bear["trades_executed"] == 0  # blocked by bearish Nifty
+
+    # Flip Nifty bullish -> should buy ONLY 1 Banking stock due to sector cap=1
+    bull_nifty = _make_trending_df(bars=70, start_price=24000.0, step=2.0)
+    payload["^NSEI"] = SymbolMarketData(
+        "^NSEI", float(bull_nifty["Close"].iloc[-1]), float(bull_nifty["Close"].iloc[-1]) - 50.0, 0.4, bull_nifty, bull_nifty, now
+    )
+    res_bull = engine.run_tick()
+    assert res_bull["nifty_regime"] == "BULLISH"
+    assert res_bull["trades_executed"] == 1
+    state_after_buy = engine.get_dashboard_state()
+    assert len(state_after_buy["positions"]) == 1
+
+    # Price rallies to +1.6R (before 2.2R target) -> should partial scale out 50%
+    pos = state_after_buy["positions"][0]
+    sym = pos["symbol"]
+    orig_qty = pos["qty"]
+    initial_risk = pos["entry_price"] - pos["stop_loss"]
+    partial_price = round(pos["entry_price"] + 1.6 * initial_risk, 2)
+
+    intra_up = intra.copy()
+    intra_up.iloc[-1, intra_up.columns.get_loc("Close")] = partial_price
+    payload[sym] = SymbolMarketData(sym, partial_price, price, 2.5, intra_up, daily, now)
+
+    res_partial = engine.run_tick()
+    assert res_partial["trades_executed"] == 1
+    state_after_partial = engine.get_dashboard_state()
+    assert state_after_partial["positions"][0]["qty"] == orig_qty - (orig_qty // 2)
+    assert state_after_partial["portfolio"]["total_trades"] == 1
+

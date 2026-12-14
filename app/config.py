@@ -6,32 +6,36 @@ import os
 
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 
-DEFAULT_WATCHLIST: tuple[str, ...] = (
-    "RELIANCE.NS",
-    "INFY.NS",
-    "HDFCBANK.NS",
-    "ICICIBANK.NS",
-    "SBIN.NS",
-    "ITC.NS",
-    "ADANIPORTS.NS",
-    "AXISBANK.NS",
-    "BHARTIARTL.NS",
-    "SUNPHARMA.NS",
-    "WIPRO.NS",
-    "HCLTECH.NS",
-    "NTPC.NS",
-    "POWERGRID.NS",
-    "ONGC.NS",
-    "COALINDIA.NS",
-    "TATASTEEL.NS",
-    "HINDALCO.NS",
-    "JSWSTEEL.NS",
-    "BEL.NS",
-    "BANKBARODA.NS",
-    "CIPLA.NS",
-    "TECHM.NS",
-    "BPCL.NS",
-)
+INDEX_SYMBOL = "^NSEI"
+
+SECTOR_MAP: dict[str, str] = {
+    "RELIANCE.NS": "Energy",
+    "ONGC.NS": "Energy",
+    "BPCL.NS": "Energy",
+    "INFY.NS": "IT",
+    "WIPRO.NS": "IT",
+    "HCLTECH.NS": "IT",
+    "TECHM.NS": "IT",
+    "HDFCBANK.NS": "Banking",
+    "ICICIBANK.NS": "Banking",
+    "SBIN.NS": "Banking",
+    "AXISBANK.NS": "Banking",
+    "BANKBARODA.NS": "Banking",
+    "SUNPHARMA.NS": "Pharma",
+    "CIPLA.NS": "Pharma",
+    "ITC.NS": "FMCG",
+    "BHARTIARTL.NS": "Telecom",
+    "ADANIPORTS.NS": "Infra",
+    "NTPC.NS": "Power",
+    "POWERGRID.NS": "Power",
+    "COALINDIA.NS": "Metals",
+    "TATASTEEL.NS": "Metals",
+    "HINDALCO.NS": "Metals",
+    "JSWSTEEL.NS": "Metals",
+    "BEL.NS": "Defence",
+}
+
+DEFAULT_WATCHLIST: tuple[str, ...] = tuple(SECTOR_MAP.keys())
 
 
 def normalize_database_url(raw_url: str | None) -> str:
@@ -68,6 +72,8 @@ class Settings:
     max_allocation_pct: float = float(os.getenv("MAX_ALLOCATION_PCT", "0.40"))
     daily_loss_limit_pct: float = float(os.getenv("DAILY_LOSS_LIMIT_PCT", "0.04"))
     max_drawdown_pct: float = float(os.getenv("MAX_DRAWDOWN_PCT", "0.15"))
+    index_symbol: str = os.getenv("INDEX_SYMBOL", INDEX_SYMBOL)
+    max_per_sector: int = int(os.getenv("MAX_PER_SECTOR", "1"))
     keepalive_url: str = field(
         default_factory=lambda: (
             os.getenv("KEEPALIVE_URL") or os.getenv("RENDER_EXTERNAL_URL") or ""

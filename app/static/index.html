@@ -288,6 +288,7 @@
       </div>
       <div class="header-right">
         <span id="marketBadge" class="badge closed"><span class="dot"></span><span id="marketBadgeText">Connecting...</span></span>
+        <span id="regimeBadge" class="badge">Nifty: --</span>
         <span id="quoteBadge" class="badge">Quote: --</span>
         <span id="countdownBadge" class="badge">⏳ --</span>
         <a class="badge" href="/static/NSE-10k-Trader.apk" download style="color:var(--text);text-decoration:none;">📱 Android APK</a>
@@ -368,7 +369,7 @@
     </section>
 
     <footer>
-      <span>Risk Rules: Max 3 positions · 2% risk/trade · 1:2.2 R:R + trailing stop · -4% daily / -15% max drawdown halt</span>
+      <span>Rules: Nifty regime filter · VWAP + Score >= 75 · Max 1/sector (3 slots) · +1.5R partial TP &amp; trailing stop · -4% daily / -15% max DD halt</span>
       <span>Live Watch App · Auto-refreshes every 10s (Server scans every 60s)</span>
     </footer>
   </div>
@@ -467,7 +468,7 @@
       document.getElementById("posCount").textContent = `${positions.length} / ${maxPositions} slots`;
       const wrap = document.getElementById("positionsWrap");
       if (!positions.length) {
-        wrap.innerHTML = `<div class="empty">No open positions right now. Waiting for high-score NSE setups (Score >= 70).</div>`;
+        wrap.innerHTML = `<div class="empty">No open positions right now. Waiting for bullish Nifty regime &amp; Score >= 75 setups.</div>`;
         return;
       }
       wrap.innerHTML = `
@@ -595,6 +596,16 @@
 
         if (meta.data_feed) {
           document.getElementById("feedSubtitle").textContent = `${meta.data_feed} · Ends Sun 2:00 PM IST`;
+        }
+        const regBadge = document.getElementById("regimeBadge");
+        if (meta.nifty_regime) {
+          const r = meta.nifty_regime;
+          regBadge.className = "badge " + (r.bullish ? "open" : "closed");
+          regBadge.textContent = `Nifty: ${r.label} (${r.change_pct >= 0 ? "+" : ""}${r.change_pct}%)`;
+          regBadge.title = r.reason;
+        } else {
+          regBadge.className = "badge";
+          regBadge.textContent = "Nifty: Scanning...";
         }
         document.getElementById("quoteBadge").textContent = "Quote: " + fmtIST(meta.latest_quote_at);
         document.getElementById("countdownBadge").textContent = "⏳ " + fmtCountdown(meta.seconds_remaining);

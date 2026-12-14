@@ -1,5 +1,6 @@
-"""Core paper-trading simulation engine with risk controls and persistence."""
+"""Core paper-trading simulation engine with Nifty regime, sector cap, and partial TP."""
 
+from collections import Counter
 from datetime import datetime, timedelta
 import json
 import logging
@@ -9,9 +10,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.charges import calculate_equity_charges
-from app.config import IST, Settings, get_settings
+from app.config import IST, SECTOR_MAP, Settings, get_settings
 from app.database import Database
 from app.market_clock import (
+    is_entry_window_open,
     is_nse_market_open,
     is_simulation_ended,
     next_market_open_ist,
@@ -21,9 +23,11 @@ from app.market_clock import (
 from app.market_data import SymbolMarketData, fetch_watchlist_data
 from app.models import EquitySnapshot, PortfolioState, Position, ScanCache, TradeLog
 from app.strategy import (
+    IndexRegime,
     SignalAnalysis,
     compute_position_size,
     compute_trailing_stop,
+    evaluate_index_regime,
     evaluate_symbol,
 )
 
@@ -42,7 +46,7 @@ def _to_ist_iso(dt: datetime | None) -> str | None:
 
 
 class TradingEngine:
-    """Orchestrates market scans, position sizing, trailing stops, and persistence."""
+    """Orchestrates market scans, regime filtering, sizing, partial exits, and trailing stops."""
 
     def __init__(
         self,
@@ -55,6 +59,7 @@ class TradingEngine:
         self.settings = settings or get_settings()
         self.fetcher = fetcher
         self.clock = clock
+        self.last_regime: IndexRegime | None = None
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> None:
@@ -139,6 +144,64 @@ class TradingEngine:
             )
         )
 
+    def _partial_close_position(
+        self,
+        session: Session,
+        portfolio: PortfolioState,
+        pos: Position,
+        exit_price: float,
+        now: datetime,
+    ) -> bool:
+        """Sell 50% of shares at +1.5R if not already scaled out."""
+        if pos.qty < 2:
+            return False
+        already_trimmed = session.execute(
+            select(TradeLog.id).where(
+                TradeLog.symbol == pos.symbol,
+                TradeLog.side == "SELL",
+                TradeLog.executed_at >= pos.opened_at,
+            )
+        ).first()
+        if already_trimmed is not None:
+            return False
+
+        trim_qty = pos.qty // 2
+        if trim_qty <= 0:
+            return False
+
+        entry_charge_share = round(pos.entry_charges * (trim_qty / pos.qty), 2)
+        gross_value = round(trim_qty * exit_price, 2)
+        charges = calculate_equity_charges("SELL", gross_value).total
+        net_proceeds = round(gross_value - charges, 2)
+        realized_pnl = round(net_proceeds - (trim_qty * pos.entry_price + entry_charge_share), 2)
+
+        pos.qty -= trim_qty
+        pos.entry_charges = round(max(0.0, pos.entry_charges - entry_charge_share), 2)
+        pos.stop_loss = max(pos.stop_loss, round(pos.entry_price * 1.003, 2))
+
+        portfolio.cash = round(portfolio.cash + net_proceeds, 2)
+        portfolio.realized_pnl = round(portfolio.realized_pnl + realized_pnl, 2)
+        portfolio.total_charges = round(portfolio.total_charges + charges, 2)
+        portfolio.total_trades += 1
+        if realized_pnl > 0:
+            portfolio.winning_trades += 1
+
+        session.add(
+            TradeLog(
+                symbol=pos.symbol,
+                side="SELL",
+                qty=trim_qty,
+                price=round(exit_price, 2),
+                turnover=gross_value,
+                charges=charges,
+                realized_pnl=realized_pnl,
+                reason=f"Partial Profit +1.5R scaled out {trim_qty} sh @ {exit_price:.2f}",
+                executed_at=now,
+            )
+        )
+        logger.info("PARTIAL SELL %s x%d @ %.2f | PnL: %.2f", pos.symbol, trim_qty, exit_price, realized_pnl)
+        return True
+
     def _close_position(
         self,
         session: Session,
@@ -193,7 +256,8 @@ class TradingEngine:
 
         portfolio.cash = round(portfolio.cash - total_outlay, 2)
         portfolio.total_charges = round(portfolio.total_charges + charges, 2)
-        reason_text = f"Score {sig.score}/100 | " + ", ".join(sig.reasons[:4])
+        sector = SECTOR_MAP.get(sig.symbol, "Equity")
+        reason_text = f"[{sector}] Score {sig.score}/100 | " + ", ".join(sig.reasons[:4])
 
         session.add(
             Position(
@@ -226,10 +290,11 @@ class TradingEngine:
         logger.info("BUY %s x%d @ %.2f | SL %.2f | TP %.2f", sig.symbol, qty, sig.price, sig.suggested_stop, sig.suggested_target)
 
     def run_tick(self, force_scan: bool = False, ignore_market_hours: bool = False) -> dict:
-        """Fetch quotes, refresh watchlist signals, and execute rules if market is open."""
+        """Fetch quotes, assess Nifty regime, refresh signals, and execute rules."""
         now = self.clock()
         sim_ended = is_simulation_ended(self.settings.simulation_end_ist, now)
         market_open = is_nse_market_open(now) or ignore_market_hours
+        entry_window_open = is_entry_window_open(now) or ignore_market_hours
 
         if sim_ended:
             with self.db.session() as session:
@@ -242,18 +307,33 @@ class TradingEngine:
         if not market_open and not force_scan:
             return {"status": "market_closed", "market_open": False, "trades_executed": 0}
 
-        market_data = self.fetcher(self.settings.watchlist)
+        fetch_symbols = (*self.settings.watchlist, self.settings.index_symbol)
+        market_data = self.fetcher(fetch_symbols)
         if not market_data:
             return {"status": "no_market_data", "market_open": market_open, "trades_executed": 0}
 
+        index_data = market_data.get(self.settings.index_symbol)
+        index_change_pct: float | None = None
+        if index_data is not None:
+            self.last_regime = evaluate_index_regime(
+                price=index_data.price,
+                change_pct=index_data.change_pct,
+                intraday_df=index_data.intraday_df,
+            )
+            index_change_pct = index_data.change_pct
+
         analyses: dict[str, SignalAnalysis] = {}
-        for symbol, data in market_data.items():
+        for symbol in self.settings.watchlist:
+            data = market_data.get(symbol)
+            if data is None:
+                continue
             analyses[symbol] = evaluate_symbol(
                 symbol=symbol,
                 price=data.price,
                 change_pct=data.change_pct,
                 intraday_df=data.intraday_df,
                 daily_df=data.daily_df,
+                index_change_pct=index_change_pct,
             )
 
         trades_executed = 0
@@ -263,7 +343,6 @@ class TradingEngine:
             assert portfolio is not None
             portfolio.last_scan_at = now
 
-            # Refresh scan cache
             session.execute(delete(ScanCache))
             for sig in sorted(analyses.values(), key=lambda s: s.score, reverse=True):
                 quote_ts = market_data[sig.symbol].quote_time or now
@@ -301,7 +380,7 @@ class TradingEngine:
             self._roll_daily_limits(portfolio, total_equity, now)
 
             if market_open:
-                # 1. Evaluate exits on open positions
+                # 1. Evaluate exits & +1.5R partial scaling on open positions
                 for pos in list(positions):
                     sig = analyses.get(pos.symbol)
                     if sig is None:
@@ -323,25 +402,39 @@ class TradingEngine:
                         self._close_position(session, portfolio, pos, live_price, exit_reason, now)
                         positions.remove(pos)
                         trades_executed += 1
+                    else:
+                        initial_risk = pos.entry_price - pos.initial_stop
+                        if initial_risk > 0 and (live_price - pos.entry_price) >= 1.5 * initial_risk:
+                            if self._partial_close_position(session, portfolio, pos, live_price, now):
+                                trades_executed += 1
 
-                # Recompute equity after exits
                 market_value, unrealized = self._compute_unrealized_pnl(positions)
                 total_equity = round(portfolio.cash + market_value, 2)
 
-                # 2. Evaluate new BUY entries if risk guards allow
+                # 2. Evaluate new BUY entries gated by Nifty regime, time window & sector cap
+                regime_allows_buys = self.last_regime is None or self.last_regime.bullish
                 open_count = len(positions)
-                if portfolio.halted_reason is None and open_count < self.settings.max_positions:
+                if (
+                    portfolio.halted_reason is None
+                    and entry_window_open
+                    and regime_allows_buys
+                    and open_count < self.settings.max_positions
+                ):
                     held_symbols = {p.symbol for p in positions}
+                    sector_counts = Counter(SECTOR_MAP.get(p.symbol, "Equity") for p in positions)
                     candidates = [
                         sig
                         for sig in analyses.values()
                         if sig.action == "BUY" and sig.symbol not in held_symbols
                     ]
-                    candidates.sort(key=lambda s: (s.score, s.volume_ratio), reverse=True)
+                    candidates.sort(key=lambda s: (s.score, s.rel_strength, s.volume_ratio), reverse=True)
 
                     for sig in candidates:
                         if open_count >= self.settings.max_positions:
                             break
+                        sector = SECTOR_MAP.get(sig.symbol, "Equity")
+                        if sector_counts[sector] >= self.settings.max_per_sector:
+                            continue
                         qty = compute_position_size(
                             available_cash=portfolio.cash,
                             total_equity=total_equity,
@@ -357,6 +450,7 @@ class TradingEngine:
                             continue
                         self._open_position(session, portfolio, sig, qty, now)
                         held_symbols.add(sig.symbol)
+                        sector_counts[sector] += 1
                         open_count += 1
                         trades_executed += 1
 
@@ -377,6 +471,8 @@ class TradingEngine:
         return {
             "status": "ok",
             "market_open": market_open,
+            "entry_window_open": entry_window_open,
+            "nifty_regime": self.last_regime.label if self.last_regime else "UNKNOWN",
             "symbols_scanned": len(analyses),
             "trades_executed": trades_executed,
             "scanned_at": now.isoformat(),
@@ -421,10 +517,22 @@ class TradingEngine:
                     "seconds_remaining": seconds_until_simulation_end(self.settings.simulation_end_ist, now),
                     "simulation_ended": sim_ended or portfolio.simulation_ended,
                     "market_open": market_open,
+                    "entry_window_open": is_entry_window_open(now),
                     "next_market_open_ist": next_market_open_ist(now).isoformat(),
                     "scan_interval_seconds": self.settings.scan_interval_seconds,
-                    "data_feed": "Yahoo Finance Live NSE (1m LTP + 15m/1d signals)",
+                    "data_feed": "Yahoo Finance Live NSE (1m LTP + Nifty Regime + VWAP)",
                     "latest_quote_at": _to_ist_iso(max((w.updated_at for w in scans), default=None)),
+                    "nifty_regime": (
+                        {
+                            "label": self.last_regime.label,
+                            "bullish": self.last_regime.bullish,
+                            "price": self.last_regime.price,
+                            "change_pct": self.last_regime.change_pct,
+                            "reason": self.last_regime.reason,
+                        }
+                        if self.last_regime
+                        else None
+                    ),
                 },
                 "portfolio": {
                     "initial_capital": round(portfolio.initial_capital, 2),
@@ -446,6 +554,7 @@ class TradingEngine:
                 "positions": [
                     {
                         "symbol": p.symbol,
+                        "sector": SECTOR_MAP.get(p.symbol, "Equity"),
                         "qty": p.qty,
                         "entry_price": round(p.entry_price, 2),
                         "current_price": round(p.current_price, 2),
@@ -487,6 +596,7 @@ class TradingEngine:
                 "watchlist": [
                     {
                         "symbol": w.symbol,
+                        "sector": SECTOR_MAP.get(w.symbol, "Equity"),
                         "price": round(w.price, 2),
                         "change_pct": round(w.change_pct, 2),
                         "score": w.score,

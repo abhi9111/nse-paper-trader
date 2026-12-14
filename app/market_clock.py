@@ -4,6 +4,8 @@ from datetime import datetime, time, timedelta
 from app.config import IST
 
 MARKET_OPEN_TIME = time(9, 15)
+ENTRY_OPEN_TIME = time(9, 30)
+ENTRY_CLOSE_TIME = time(15, 15)
 MARKET_CLOSE_TIME = time(15, 30)
 
 # Standard NSE fixed weekday holidays (MM-DD) for 2026; Dec 14-20 has no holiday.
@@ -29,6 +31,15 @@ def is_nse_market_open(dt: datetime | None = None) -> bool:
         return False
     t = current.time()
     return MARKET_OPEN_TIME <= t <= MARKET_CLOSE_TIME
+
+
+def is_entry_window_open(dt: datetime | None = None) -> bool:
+    """Skip first/last 15m noise for new entries (09:30-15:15 IST)."""
+    if not is_nse_market_open(dt):
+        return False
+    current = (dt or now_ist()).astimezone(IST)
+    t = current.time()
+    return ENTRY_OPEN_TIME <= t <= ENTRY_CLOSE_TIME
 
 
 def is_simulation_ended(sim_end: datetime, dt: datetime | None = None) -> bool:
