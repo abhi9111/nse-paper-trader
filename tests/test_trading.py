@@ -196,7 +196,13 @@ def test_fastapi_endpoints(tmp_path: Path):
         },
         clock=lambda: now,
     )
-    app = create_app(engine_override=engine, enable_background=False)
+    app = create_app(
+        engine_override=engine,
+        enable_background=False,
+        candle_fetcher=lambda sym, interval: [
+            {"time": now.isoformat(), "open": 508.0, "high": 512.0, "low": 507.0, "close": 510.0, "volume": 12000}
+        ],
+    )
     client = TestClient(app)
 
     assert client.get("/health").status_code == 200
@@ -206,6 +212,11 @@ def test_fastapi_endpoints(tmp_path: Path):
     body = scan_resp.json()
     assert body["state"]["portfolio"]["initial_capital"] == 10000.0
     assert len(body["state"]["watchlist"]) == 1
+
+    candles_resp = client.get("/api/candles/ITC.NS?interval=15m")
+    assert candles_resp.status_code == 200
+    assert len(candles_resp.json()["candles"]) == 1
+    assert client.get("/api/candles/UNKNOWN.NS").status_code == 404
 
 
 def _make_bearish_df(bars: int = 70, start_price: float = 24500.0) -> pd.DataFrame:

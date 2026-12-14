@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+import time
 from typing import Iterable
 
 import pandas as pd
@@ -12,6 +13,14 @@ from app.config import IST
 from app.market_clock import now_ist
 
 logger = logging.getLogger(__name__)
+
+_CANDLE_CACHE: dict[tuple[str, str], tuple[float, list[dict]]] = {}
+_CANDLE_TTL_SECONDS = 30.0
+_INTERVAL_PERIOD_MAP = {
+    "5m": ("2d", 65),
+    "15m": ("5d", 75),
+    "1d": ("90d", 65),
+}
 
 
 @dataclass
@@ -126,3 +135,53 @@ def fetch_watchlist_data(symbols: Iterable[str]) -> dict[str, SymbolMarketData]:
         )
 
     return result
+
+
+def fetch_symbol_candles(symbol: str, interval: str = "15m") -> list[dict]:
+    """Fetch OHLCV candles for charting with a short in-memory TTL cache."""
+    if interval not in _INTERVAL_PERIOD_MAP:
+        interval = "15m"
+    period, limit = _INTERVAL_PERIOD_MAP[interval]
+
+    cache_key = (symbol, interval)
+    now_mono = time.monotonic()
+    cached = _CANDLE_CACHE.get(cache_key)
+    if cached is not None and (now_mono - cached[0]) < _CANDLE_TTL_SECONDS:
+        return cached[1]
+
+    try:
+        df = yf.download(
+            tickers=symbol,
+            period=period,
+            interval=interval,
+            progress=False,
+            auto_adjust=True,
+        )
+    except Exception as exc:
+        logger.exception("Failed candle download for %s (%s): %s", symbol, interval, exc)
+        return cached[1] if cached else []
+
+    if df is None or df.empty:
+        return cached[1] if cached else []
+
+    # Flatten MultiIndex columns if yfinance returns (Price, Ticker)
+    if isinstance(df.columns, pd.MultiIndex):
+        df = df.droplevel(1, axis=1)
+
+    df = df.dropna(subset=["Open", "High", "Low", "Close"]).tail(limit)
+    candles: list[dict] = []
+    for idx, row in df.iterrows():
+        ts = _index_to_ist(idx)
+        candles.append(
+            {
+                "time": ts.isoformat(),
+                "open": round(float(row["Open"]), 2),
+                "high": round(float(row["High"]), 2),
+                "low": round(float(row["Low"]), 2),
+                "close": round(float(row["Close"]), 2),
+                "volume": int(float(row["Volume"])) if "Volume" in row and pd.notna(row["Volume"]) else 0,
+            }
+        )
+
+    _CANDLE_CACHE[cache_key] = (now_mono, candles)
+    return candles

@@ -5,14 +5,15 @@ from contextlib import asynccontextmanager, suppress
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 
-from app.config import get_settings
+from app.config import DEFAULT_WATCHLIST, INDEX_SYMBOL, get_settings
 from app.database import Database
 from app.engine import TradingEngine
+from app.market_data import fetch_symbol_candles
 
 logging.basicConfig(
     level=logging.INFO,
@@ -23,7 +24,11 @@ logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
-def create_app(engine_override: TradingEngine | None = None, enable_background: bool = True) -> FastAPI:
+def create_app(
+    engine_override: TradingEngine | None = None,
+    enable_background: bool = True,
+    candle_fetcher=fetch_symbol_candles,
+) -> FastAPI:
     settings = get_settings()
     if engine_override is not None:
         engine = engine_override
@@ -105,6 +110,25 @@ def create_app(engine_override: TradingEngine | None = None, enable_background: 
     async def api_scan() -> dict:
         result = await asyncio.to_thread(engine.run_tick, True)
         return {"tick": result, "state": engine.get_dashboard_state()}
+
+    @app.get("/api/candles/{symbol}")
+    async def api_candles(
+        symbol: str,
+        interval: str = Query(default="15m", pattern="^(5m|15m|1d)$"),
+    ) -> dict:
+        allowed = set(DEFAULT_WATCHLIST) | set(settings.watchlist) | {INDEX_SYMBOL, settings.index_symbol}
+        if symbol not in allowed:
+            raise HTTPException(status_code=404, detail="Unknown symbol")
+
+        candles = await asyncio.to_thread(candle_fetcher, symbol, interval)
+        state = engine.get_dashboard_state()
+        pos_match = next((p for p in state["positions"] if p["symbol"] == symbol), None)
+        return {
+            "symbol": symbol,
+            "interval": interval,
+            "candles": candles,
+            "position": pos_match,
+        }
 
     @app.get("/manifest.json")
     def manifest():

@@ -207,6 +207,55 @@
       border: 1px solid var(--border);
       overflow: hidden;
     }
+    .candle-box {
+      width: 100%;
+      height: 290px;
+      background: var(--panel-2);
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      position: relative;
+      touch-action: pan-y;
+    }
+    .candle-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    select.sym-select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .tf-btn {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 5px 10px;
+      border-radius: 7px;
+      font-size: 0.76rem;
+    }
+    .tf-btn.active {
+      background: var(--blue-dim);
+      border-color: var(--blue);
+      color: var(--text);
+    }
+    .ohlc-bar {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover { background: rgba(59, 130, 246, 0.08); }
     .table-wrap { overflow-x: auto; }
     table {
       width: 100%;
@@ -329,10 +378,27 @@
 
     <div class="tabs">
       <button class="tab-btn active" onclick="setTab('all', this)">All</button>
+      <button class="tab-btn" onclick="setTab('candles', this)">Candles</button>
       <button class="tab-btn" onclick="setTab('positions', this)">Positions</button>
       <button class="tab-btn" onclick="setTab('trades', this)">Trades</button>
       <button class="tab-btn" onclick="setTab('scanner', this)">Live Scanner</button>
     </div>
+
+    <section class="card panel-section" id="candleSection" data-section="candles" style="margin-bottom: 14px;">
+      <div class="section-title" style="flex-wrap:wrap;">
+        <span>Live Candlestick Chart (tap any stock row below to inspect)</span>
+        <div class="candle-controls">
+          <select id="candleSymbol" class="sym-select" onchange="onCandleSymbolChange()">
+            <option value="^NSEI">Nifty 50 (^NSEI)</option>
+          </select>
+          <button class="tf-btn" onclick="setCandleInterval('5m', this)">5m</button>
+          <button class="tf-btn active" onclick="setCandleInterval('15m', this)">15m</button>
+          <button class="tf-btn" onclick="setCandleInterval('1d', this)">1D</button>
+        </div>
+      </div>
+      <div id="ohlcBar" class="ohlc-bar">Loading live candles...</div>
+      <div id="candleChart" class="candle-box"></div>
+    </section>
 
     <section class="grid-2 panel-section" data-section="positions">
       <div class="card">
@@ -482,7 +548,7 @@
             ${positions.map((p) => {
               const cls = p.unrealized_pnl >= 0 ? "pos" : "neg";
               return `
-                <tr>
+                <tr class="clickable" onclick="selectCandleSymbol('${p.symbol}')">
                   <td><strong>${p.symbol.replace(".NS", "")}</strong></td>
                   <td>${p.qty}</td>
                   <td>${fmtINR(p.entry_price)}</td>
@@ -552,7 +618,7 @@
               const chgCls = w.change_pct >= 0 ? "pos" : "neg";
               const barColor = w.score >= 70 ? "#22c55e" : (w.score >= 45 ? "#f59e0b" : "#64748b");
               return `
-                <tr>
+                <tr class="clickable" onclick="selectCandleSymbol('${w.symbol}')">
                   <td><strong>${w.symbol.replace(".NS", "")}</strong></td>
                   <td>${fmtINR(w.price)}</td>
                   <td class="${chgCls}">${w.change_pct >= 0 ? "+" : ""}${w.change_pct}%</td>
@@ -639,8 +705,200 @@
         renderPositions(positions, portfolio.max_positions);
         renderTrades(trades);
         renderWatchlist(watchlist);
+        syncSymbolDropdown(positions, watchlist);
       } catch (err) {
         console.error("Failed to fetch state:", err);
+      }
+    }
+
+    let activeCandleSymbol = null;
+    let activeCandleInterval = "15m";
+    let lastCandleData = null;
+
+    function syncSymbolDropdown(positions, watchlist) {
+      const sel = document.getElementById("candleSymbol");
+      const posSet = new Set(positions.map((p) => p.symbol));
+      const opts = [{ value: "^NSEI", label: "Nifty 50 (^NSEI)" }];
+      positions.forEach((p) => {
+        opts.push({ value: p.symbol, label: `★ ${p.symbol.replace(".NS", "")} (Open)` });
+      });
+      watchlist.forEach((w) => {
+        if (!posSet.has(w.symbol)) {
+          opts.push({ value: w.symbol, label: `${w.symbol.replace(".NS", "")} (Score ${w.score})` });
+        }
+      });
+
+      const prev = activeCandleSymbol || sel.value;
+      sel.innerHTML = opts.map((o) => `<option value="${o.value}">${o.label}</option>`).join("");
+      if (!activeCandleSymbol) {
+        activeCandleSymbol = positions.length ? positions[0].symbol : "^NSEI";
+        sel.value = activeCandleSymbol;
+        loadCandles();
+      } else if (opts.some((o) => o.value === prev)) {
+        sel.value = prev;
+      }
+    }
+
+    function selectCandleSymbol(symbol) {
+      activeCandleSymbol = symbol;
+      const sel = document.getElementById("candleSymbol");
+      if (sel) sel.value = symbol;
+      loadCandles();
+      document.getElementById("candleSection").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function onCandleSymbolChange() {
+      activeCandleSymbol = document.getElementById("candleSymbol").value;
+      loadCandles();
+    }
+
+    function setCandleInterval(interval, btn) {
+      activeCandleInterval = interval;
+      document.querySelectorAll(".tf-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      loadCandles();
+    }
+
+    function computeEmaArray(closes, period) {
+      const k = 2 / (period + 1);
+      const out = [];
+      closes.forEach((c, i) => {
+        out.push(i === 0 ? c : c * k + out[i - 1] * (1 - k));
+      });
+      return out;
+    }
+
+    function updateOhlcReadout(c, sym) {
+      if (!c) return;
+      const cls = c.close >= c.open ? "pos" : "neg";
+      document.getElementById("ohlcBar").innerHTML = `
+        <span><strong>${sym.replace(".NS", "")}</strong> · ${fmtIST(c.time)}</span>
+        <span>O: <strong>${fmtINR(c.open)}</strong></span>
+        <span>H: <strong>${fmtINR(c.high)}</strong></span>
+        <span>L: <strong>${fmtINR(c.low)}</strong></span>
+        <span class="${cls}">C: <strong>${fmtINR(c.close)}</strong></span>
+        <span>Vol: ${(c.volume || 0).toLocaleString("en-IN")}</span>
+      `;
+    }
+
+    function renderCandles(payload) {
+      const box = document.getElementById("candleChart");
+      const candles = payload.candles || [];
+      const pos = payload.position;
+      if (!candles.length) {
+        box.innerHTML = `<div class="empty">No candle bars available for ${payload.symbol}.</div>`;
+        return;
+      }
+      lastCandleData = payload;
+      updateOhlcReadout(candles[candles.length - 1], payload.symbol);
+
+      const W = 920, H = 290, padL = 14, padR = 72, padT = 16, padB = 26;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      let minP = Math.min(...candles.map((c) => c.low));
+      let maxP = Math.max(...candles.map((c) => c.high));
+      if (pos) {
+        minP = Math.min(minP, pos.stop_loss);
+        maxP = Math.max(maxP, pos.take_profit);
+      }
+      const margin = Math.max((maxP - minP) * 0.08, 1);
+      minP -= margin;
+      maxP += margin;
+      const span = Math.max(maxP - minP, 1);
+      const yFor = (p) => padT + ((maxP - p) / span) * plotH;
+
+      const step = plotW / candles.length;
+      const bodyW = Math.max(2.5, Math.min(11, step * 0.62));
+
+      // Horizontal price grid
+      let gridSvg = "";
+      for (let i = 0; i <= 4; i++) {
+        const priceVal = minP + (span * i) / 4;
+        const y = yFor(priceVal);
+        gridSvg += `
+          <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#1e293b" stroke-width="1" />
+          <text x="${W - padR + 6}" y="${(y + 4).toFixed(1)}" fill="#8ea0bd" font-size="11" font-family="monospace">${priceVal.toFixed(1)}</text>
+        `;
+      }
+
+      // Position levels (SL / Entry / Target)
+      let levelSvg = "";
+      if (pos) {
+        const levels = [
+          { p: pos.take_profit, label: `TP ${pos.take_profit}`, color: "#22c55e" },
+          { p: pos.entry_price, label: `ENTRY ${pos.entry_price}`, color: "#3b82f6" },
+          { p: pos.stop_loss, label: `SL ${pos.stop_loss}`, color: "#ef4444" },
+        ];
+        levels.forEach((lv) => {
+          const y = yFor(lv.p);
+          levelSvg += `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${lv.color}" stroke-dasharray="5 4" stroke-width="1.3" />
+            <text x="${padL + 4}" y="${(y - 4).toFixed(1)}" fill="${lv.color}" font-size="10.5" font-weight="700">${lv.label}</text>
+          `;
+        });
+      }
+
+      // EMA20 overlay
+      const ema20 = computeEmaArray(candles.map((c) => c.close), 20);
+      const emaPts = ema20.map((v, idx) => `${(padL + idx * step + step / 2).toFixed(1)},${yFor(v).toFixed(1)}`).join(" ");
+
+      // Candles + invisible hover targets
+      const candleSvg = candles.map((c, idx) => {
+        const cx = padL + idx * step + step / 2;
+        const yHigh = yFor(c.high);
+        const yLow = yFor(c.low);
+        const yOpen = yFor(c.open);
+        const yClose = yFor(c.close);
+        const bull = c.close >= c.open;
+        const color = bull ? "#22c55e" : "#ef4444";
+        const bodyTop = Math.min(yOpen, yClose);
+        const bodyH = Math.max(1.6, Math.abs(yClose - yOpen));
+        return `
+          <line x1="${cx.toFixed(1)}" y1="${yHigh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yLow.toFixed(1)}" stroke="${color}" stroke-width="1.4" />
+          <rect x="${(cx - bodyW / 2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bodyH.toFixed(1)}" fill="${color}" rx="1" />
+          <rect x="${(padL + idx * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"
+                onmouseenter="hoverCandle(${idx})" ontouchstart="hoverCandle(${idx})" />
+        `;
+      }).join("");
+
+      // Bottom time labels (start, mid, end)
+      const labelIdxs = [0, Math.floor(candles.length / 2), candles.length - 1];
+      const timeLabels = labelIdxs.map((idx) => {
+        const c = candles[idx];
+        const x = padL + idx * step + step / 2;
+        const d = new Date(c.time);
+        const txt = activeCandleInterval === "1d"
+          ? d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" })
+          : d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+        return `<text x="${x.toFixed(1)}" y="${H - 7}" fill="#8ea0bd" font-size="10.5" text-anchor="middle">${txt}</text>`;
+      }).join("");
+
+      box.innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none">
+          ${gridSvg}
+          ${levelSvg}
+          <polyline fill="none" stroke="#3b82f6" stroke-width="1.6" opacity="0.85" points="${emaPts}" />
+          ${candleSvg}
+          ${timeLabels}
+        </svg>
+      `;
+    }
+
+    function hoverCandle(idx) {
+      if (!lastCandleData || !lastCandleData.candles[idx]) return;
+      updateOhlcReadout(lastCandleData.candles[idx], lastCandleData.symbol);
+    }
+
+    async function loadCandles() {
+      const sym = activeCandleSymbol || "^NSEI";
+      try {
+        const res = await fetch(`/api/candles/${encodeURIComponent(sym)}?interval=${activeCandleInterval}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        renderCandles(data);
+      } catch (err) {
+        console.error("Failed to fetch candles:", err);
       }
     }
 
@@ -651,6 +909,7 @@
       try {
         await fetch("/api/scan", { method: "POST" });
         await loadState();
+        await loadCandles();
       } finally {
         btn.disabled = false;
         btn.textContent = "Live Scan";
@@ -659,6 +918,7 @@
 
     loadState();
     setInterval(loadState, 10000);
+    setInterval(loadCandles, 30000);
   </script>
 </body>
 </html>
